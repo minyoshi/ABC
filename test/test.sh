@@ -1,93 +1,127 @@
 #!/bin/bash
+# ストレステスト: gen(入力生成) → naive(正解) と main(提出解) の出力を比較し、
+# 差異が出るまで繰り返す。
 
-PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-TEST_DIR="$PROJECT_ROOT/test"
-CASE_DIR="$TEST_DIR/testcases"
-TMP_DIR="$TEST_DIR/tmp"
+set -u
 
-mkdir -p "$CASE_DIR" "$TMP_DIR"
+# ---------- パス ----------
+readonly PROJECT_ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+readonly TEST_DIR="$PROJECT_ROOT/test"
+readonly CASE_DIR="$TEST_DIR/testcases"
+readonly TMP_DIR="$TEST_DIR/tmp"
 
-# Colors
-GREEN='\033[32m'
-RED='\033[31m'
-CYAN='\033[36m'
-RESET='\033[0m'
-BOLD='\033[1m'
+readonly INPUT="$CASE_DIR/input.txt"
+readonly EXPECTED="$CASE_DIR/expected.txt"
+readonly ACTUAL="$CASE_DIR/actual.txt"
 
-# Spinner
-SPINNER=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+readonly GEN_BIN="$TMP_DIR/gen.out"
+readonly NAIVE_BIN="$TMP_DIR/naive.out"
+readonly MAIN_BIN="$TMP_DIR/main.out"
 
-# Progress bar
-BAR_WIDTH=20
+# ---------- 表示設定 ----------
+readonly GREEN='\033[32m'
+readonly RED='\033[31m'
+readonly CYAN='\033[36m'
+readonly RESET='\033[0m'
+readonly BOLD='\033[1m'
 
-g++ -std=c++20 -O3 "$TEST_DIR/gen.cpp" -o "$TMP_DIR/gen.out"
-g++ -std=c++20 -O3 "$TEST_DIR/naive.cpp" -o "$TMP_DIR/naive.out"
-g++ -std=c++20 -O3 "$PROJECT_ROOT/abc.cpp" -o "$TMP_DIR/main.out"
+readonly SPINNER=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+readonly BAR_WIDTH=20
+readonly PROGRESS_INTERVAL=5   # 何ケースごとに表示を更新するか
+readonly BAR_STEP=50           # 何ケースでバーが1マス進むか
 
+# ---------- 状態 ----------
 count=0
 spinner_index=0
-start_time=$(date +%s)
 
-# Ctrl+C
+# ---------- 関数 ----------
+compile() {
+    local src=$1 out=$2
+    if ! g++ -std=c++20 -O3 "$src" -o "$out"; then
+        echo "コンパイルに失敗しました: $src" >&2
+        exit 1
+    fi
+}
+
+clear_line() {
+    printf '\r\033[K'
+}
+
+# $1: 塗りつぶすマス数
+make_bar() {
+    local filled=$1 bar="" i
+    for ((i = 0; i < BAR_WIDTH; i++)); do
+        if ((i < filled)); then
+            bar+="█"
+        else
+            bar+="░"
+        fi
+    done
+    printf '%s' "$bar"
+}
+
+show_progress() {
+    local spinner="${SPINNER[spinner_index]}"
+    spinner_index=$(((spinner_index + 1) % ${#SPINNER[@]}))
+
+    local bar
+    bar=$(make_bar $(((count / BAR_STEP) % (BAR_WIDTH + 1))))
+
+    clear_line
+    printf "${CYAN}${BOLD}%s Stress Test${RESET}  ${GREEN}%s${RESET}  %'d tests  │  %ds" \
+        "$spinner" "$bar" "$count" "$SECONDS"
+}
+
+report_failure() {
+    clear_line
+    printf "${RED}${BOLD}✗ WA${RESET}  %'d tests  │  %ds\n" "$count" "$SECONDS"
+
+    echo "--- input ---"
+    cat "$INPUT"
+    echo "--- expected ---"
+    cat "$EXPECTED"
+    echo "--- actual ---"
+    cat "$ACTUAL"
+}
+
 handle_interrupt() {
-    elapsed=$(( $(date +%s) - start_time ))
-
-    printf "\r\033[K"
-    printf "${RED}${BOLD}✗ 中断${RESET}  %'d tests  │  %ds\n" \
-        "$count" "$elapsed"
-
+    clear_line
+    printf "${RED}${BOLD}✗ 中断${RESET}  %'d tests  │  %ds\n" "$count" "$SECONDS"
     exit 130
 }
 
-trap handle_interrupt SIGINT
+run_one_case() {
+    "$GEN_BIN" >"$INPUT"
+    "$NAIVE_BIN" <"$INPUT" >"$EXPECTED"
+    "$MAIN_BIN" <"$INPUT" >"$ACTUAL"
+}
 
-while true
-do
-    "$TMP_DIR/gen.out" > "$CASE_DIR/input.txt"
+# ---------- メイン ----------
+main() {
+    mkdir -p "$CASE_DIR" "$TMP_DIR"
 
-    "$TMP_DIR/naive.out" < "$CASE_DIR/input.txt" > "$CASE_DIR/expected.txt"
-    "$TMP_DIR/main.out"  < "$CASE_DIR/input.txt" > "$CASE_DIR/actual.txt"
+    compile "$TEST_DIR/gen.cpp"   "$GEN_BIN"
+    compile "$TEST_DIR/naive.cpp" "$NAIVE_BIN"
+    compile "$PROJECT_ROOT/abc.cpp" "$MAIN_BIN"
 
-    count=$((count + 1))
+    trap handle_interrupt SIGINT
+    SECONDS=0
 
-    if ! diff -q "$CASE_DIR/expected.txt" "$CASE_DIR/actual.txt" > /dev/null; then
-        elapsed=$(( $(date +%s) - start_time ))
+    while true; do
+        run_one_case
+        count=$((count + 1))
 
-        printf "\r\033[K"
-        printf "${RED}${BOLD}✗ WA${RESET}  %'d tests  │  %ds\n" \
-            "$count" "$elapsed"
+        if ! diff -q "$EXPECTED" "$ACTUAL" >/dev/null; then
+            report_failure
+            break
+        fi
 
-        echo "--- input ---"
-        cat "$CASE_DIR/input.txt"
-        echo "--- expected ---"
-        cat "$CASE_DIR/expected.txt"
-        echo "--- actual ---"
-        cat "$CASE_DIR/actual.txt"
+        if ((count % PROGRESS_INTERVAL == 0)); then
+            show_progress
+        fi
+    done
 
-        break
-    fi
+    echo
+}
 
-    if (( count % 5 == 0 )); then
-        elapsed=$(( $(date +%s) - start_time ))
-
-        spinner="${SPINNER[$spinner_index]}"
-        spinner_index=$(( (spinner_index + 1) % ${#SPINNER[@]} ))
-
-        progress=$(( (count / 50) % (BAR_WIDTH + 1) ))
-
-        bar=""
-        for ((i = 0; i < BAR_WIDTH; i++)); do
-            if (( i < progress )); then
-                bar+="█"
-            else
-                bar+="░"
-            fi
-        done
-
-        printf "\r\033[K"
-        printf "${CYAN}${BOLD}%s Stress Test${RESET}  ${GREEN}%s${RESET}  %'d tests  │  %ds" \
-            "$spinner" "$bar" "$count" "$elapsed"
-    fi
-done
-
-echo
+main "$@"
