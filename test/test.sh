@@ -1,6 +1,6 @@
 #!/bin/bash
 # ストレステスト: gen(入力生成) → naive(正解) と main(提出解) の出力を比較し、
-# 差異が出るまで繰り返す。
+# 差異が出るか、いずれかのプログラムが異常終了するまで繰り返す。
 
 set -u
 
@@ -33,6 +33,7 @@ readonly BAR_STEP=50           # 何ケースでバーが1マス進むか
 # ---------- 状態 ----------
 count=0
 spinner_index=0
+fail_reason=""                 # 異常終了時の理由
 
 # ---------- 関数 ----------
 compile() {
@@ -72,16 +73,28 @@ show_progress() {
         "$spinner" "$bar" "$count" "$SECONDS"
 }
 
+print_input() {
+    echo "--- input ---"
+    cat "$INPUT"
+}
+
 report_failure() {
     clear_line
     printf "${RED}${BOLD}✗ WA${RESET}  %'d tests  │  %ds\n" "$count" "$SECONDS"
 
-    echo "--- input ---"
-    cat "$INPUT"
+    print_input
     echo "--- expected ---"
     cat "$EXPECTED"
     echo "--- actual ---"
     cat "$ACTUAL"
+}
+
+report_abnormal_exit() {
+    clear_line
+    printf "${RED}${BOLD}✗ RE${RESET}  %'d tests  │  %ds\n" "$count" "$SECONDS"
+    echo "$fail_reason"
+
+    print_input
 }
 
 handle_interrupt() {
@@ -90,10 +103,29 @@ handle_interrupt() {
     exit 130
 }
 
+# $1: 表示名, $2以降: 実行するコマンド
+# 終了コードが 0 以外なら fail_reason を設定して 1 を返す。
+# (リダイレクトは呼び出し側で指定したものがそのまま引き継がれる)
+run_step() {
+    local name=$1
+    shift
+    "$@"
+    local rc=$?
+    if ((rc != 0)); then
+        if ((rc > 128)); then
+            fail_reason="$name が異常終了しました (exit code $rc / signal $((rc - 128)))"
+        else
+            fail_reason="$name が異常終了しました (exit code $rc)"
+        fi
+        return 1
+    fi
+    return 0
+}
+
 run_one_case() {
-    "$GEN_BIN" >"$INPUT"
-    "$NAIVE_BIN" <"$INPUT" >"$EXPECTED"
-    "$MAIN_BIN" <"$INPUT" >"$ACTUAL"
+    run_step gen   "$GEN_BIN"                  >"$INPUT"    || return 1
+    run_step naive "$NAIVE_BIN" <"$INPUT"      >"$EXPECTED" || return 1
+    run_step main  "$MAIN_BIN"  <"$INPUT"      >"$ACTUAL"   || return 1
 }
 
 # ---------- メイン ----------
@@ -107,12 +139,18 @@ main() {
     trap handle_interrupt SIGINT
     SECONDS=0
 
+    local status=0
     while true; do
-        run_one_case
+        if ! run_one_case; then
+            report_abnormal_exit
+            status=1
+            break
+        fi
         count=$((count + 1))
 
         if ! diff -q "$EXPECTED" "$ACTUAL" >/dev/null; then
             report_failure
+            status=1
             break
         fi
 
@@ -122,6 +160,7 @@ main() {
     done
 
     echo
+    return "$status"
 }
 
 main "$@"
