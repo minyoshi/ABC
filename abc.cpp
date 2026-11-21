@@ -258,7 +258,7 @@ namespace {
                << ns[i++] << " = " << args), ...);
         cout << endl;
     }
-    template<typename T, typename... Args> void print(const T& first, const Args&... args) {
+    template<typename T, typename... Args> void print(const T& first, Args&&... args) {
         cout << first;
         ((cout << " " << args), ...);
         cout << endl;
