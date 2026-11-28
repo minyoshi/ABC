@@ -7,10 +7,12 @@ default: help
 help:
     @just --list --unsorted
 
-# プロジェクト配下の .out / .dSYM を削除
+# AC後の掃除: ビルド成果物を削除し、abc.cpp を restore する
+[confirm(".out / *.dSYM を削除し、abc.cpp を restore しますか?")]
 clean:
     @find . -type f -name '*.out' -delete
     @find . -type d -name '*.dSYM' -prune -exec rm -rf {} \;
+    @git restore abc.cpp
 
 # テスト実施
 test:
